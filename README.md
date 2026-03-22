@@ -66,45 +66,19 @@ A web-based tool that audits PDF documents for **WCAG 2.1 AA** accessibility com
 
 ## Deploying to Vercel
 
-The repository ships with a `vercel.json` configuration file so the app can be deployed to [Vercel](https://vercel.com) in one step.
+The repository ships with a `vercel.json` configuration file. For a complete, step-by-step deployment walkthrough — including account setup, environment variables, custom domain wiring (`pdf-remediation-service.com`), and troubleshooting — see **[DEPLOYMENT.md](DEPLOYMENT.md)**.
 
-### One-click deploy
+### Quick start
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fbalajialg%2FPDF-remediation-agent)
 
-### Manual deployment
+Or with the Vercel CLI:
 
-1. **Install the Vercel CLI** (if you haven't already):
-
-   ```bash
-   npm install -g vercel
-   ```
-
-2. **Log in to your Vercel account:**
-
-   ```bash
-   vercel login
-   ```
-
-3. **Deploy from the project root:**
-
-   ```bash
-   vercel
-   ```
-
-   Follow the prompts.  For production use, run `vercel --prod`.
-
-4. **(Optional) Set the `SECRET_KEY` environment variable** to a stable value so that the Flask secret key does not change on every cold-start:
-
-   ```bash
-   vercel env add SECRET_KEY
-   ```
-
-   Enter a long, random string when prompted, and choose *Production* (and optionally *Preview*).
-
-### Custom domain
-
-After a successful deployment, link your custom domain (e.g. `pdf-remediation-service.com`) in the **Vercel Dashboard → Project → Settings → Domains**.
+```bash
+npm install -g vercel
+vercel login
+vercel --prod
+```
 
 ### Known limitations on Vercel
 
