@@ -10,6 +10,7 @@ A web-based tool that audits PDF documents for **WCAG 2.1 AA** accessibility com
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
 - [Running the Application](#running-the-application)
+- [Deploying to Vercel](#deploying-to-vercel)
 - [How to Audit a PDF for WCAG 2.1 AA Compliance](#how-to-audit-a-pdf-for-wcag-21-aa-compliance)
 - [Understanding the Accessibility Report](#understanding-the-accessibility-report)
 - [How to Remediate Accessibility Issues](#how-to-remediate-accessibility-issues)
@@ -60,6 +61,58 @@ A web-based tool that audits PDF documents for **WCAG 2.1 AA** accessibility com
    ```bash
    pip install -r requirements.txt
    ```
+
+---
+
+## Deploying to Vercel
+
+The repository ships with a `vercel.json` configuration file so the app can be deployed to [Vercel](https://vercel.com) in one step.
+
+### One-click deploy
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fbalajialg%2FPDF-remediation-agent)
+
+### Manual deployment
+
+1. **Install the Vercel CLI** (if you haven't already):
+
+   ```bash
+   npm install -g vercel
+   ```
+
+2. **Log in to your Vercel account:**
+
+   ```bash
+   vercel login
+   ```
+
+3. **Deploy from the project root:**
+
+   ```bash
+   vercel
+   ```
+
+   Follow the prompts.  For production use, run `vercel --prod`.
+
+4. **(Optional) Set the `SECRET_KEY` environment variable** to a stable value so that the Flask secret key does not change on every cold-start:
+
+   ```bash
+   vercel env add SECRET_KEY
+   ```
+
+   Enter a long, random string when prompted, and choose *Production* (and optionally *Preview*).
+
+### Custom domain
+
+After a successful deployment, link your custom domain (e.g. `pdf-remediation-service.com`) in the **Vercel Dashboard → Project → Settings → Domains**.
+
+### Known limitations on Vercel
+
+| Limitation | Detail |
+|------------|--------|
+| **Ephemeral file system** | Uploaded PDFs and session data are stored in `/tmp/pdf_a11y_engine` (via Python's `tempfile.gettempdir()`), which is local to each serverless function instance and is cleared between deployments. Sessions are not shared across multiple instances. |
+| **OCR unavailable** | The Tesseract binary is not available in Vercel's runtime. The OCR & tag action will report 0 pages processed; all other features work normally. |
+| **Request timeout** | Vercel's default function timeout is 10 seconds (Hobby) / 60 seconds (Pro). Very large PDFs may time out during analysis. |
 
 ---
 
@@ -254,7 +307,7 @@ curl -X POST http://localhost:5000/remediate/<session_id> \
 |---------|----------|
 | **"No file part in the request"** error | Make sure the file input field is named `file` in your upload form or API call. |
 | **"Please upload a valid PDF file"** error | Only `.pdf` files are accepted. Verify the file extension. |
-| **Session not found** after navigating to a report | Sessions are stored in memory and are lost when the server restarts. Re-upload the PDF. |
+| **Session not found** after navigating to a report | Sessions are persisted to disk in the system temp directory and survive server restarts as long as the temp directory is not cleared. Re-upload the PDF if the temp directory has been purged. |
 | **Port 5000 already in use** | Stop the other process using port 5000, or start the app on a different port: `flask run --port 8080`. |
 | **ModuleNotFoundError** on startup | Ensure you have activated your virtual environment and installed dependencies with `pip install -r requirements.txt`. |
 
