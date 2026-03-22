@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import tempfile
 import uuid
@@ -35,8 +36,45 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {"pdf"}
 
-# In-process session store (sufficient for a single-process dev/demo server).
+# ---------------------------------------------------------------------------
+# Session helpers — hybrid in-memory + on-disk store so that sessions survive
+# across serverless cold-starts (e.g. Vercel).  The PDF and a JSON metadata
+# file are both written to UPLOAD_FOLDER/<session_id>/.
+# ---------------------------------------------------------------------------
+
+# In-process cache; avoids re-reading from disk on warm invocations.
 _sessions: dict = {}
+
+
+def _session_file(session_id: str) -> str:
+    return os.path.join(UPLOAD_FOLDER, session_id, "session.json")
+
+
+def _get_session(session_id: str) -> dict | None:
+    """Return session data dict or *None* if the session does not exist."""
+    if session_id in _sessions:
+        return _sessions[session_id]
+    path = _session_file(session_id)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    # Reconstruct the (non-serialised) pdf_path from the session directory.
+    if data.get("filename"):
+        data["pdf_path"] = os.path.join(UPLOAD_FOLDER, session_id, data["filename"])
+    _sessions[session_id] = data
+    return data
+
+
+def _set_session(session_id: str, data: dict) -> None:
+    """Persist *data* to the in-memory cache and to disk."""
+    _sessions[session_id] = data
+    path = _session_file(session_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # pdf_path is reconstructed on load; skip it to keep the JSON portable.
+    serialisable = {k: v for k, v in data.items() if k != "pdf_path"}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(serialisable, f)
 
 
 def _allowed_file(filename: str) -> bool:
@@ -80,7 +118,7 @@ def analyze():
     metadata = dict(analyzer.doc.metadata)
     analyzer.close()
 
-    _sessions[session_id] = {
+    _set_session(session_id, {
         "pdf_path": pdf_path,
         "filename": filename,
         "issues": [i.to_dict() for i in issues],
@@ -88,16 +126,16 @@ def analyze():
         "page_count": page_count,
         "page_dims": page_dims,
         "metadata": metadata,
-    }
+    })
 
     return redirect(url_for("report", session_id=session_id))
 
 
 @app.route("/report/<session_id>")
 def report(session_id: str):
-    if session_id not in _sessions:
+    data = _get_session(session_id)
+    if data is None:
         return redirect(url_for("index"))
-    data = _sessions[session_id]
     return render_template(
         "report.html",
         session_id=session_id,
@@ -109,9 +147,9 @@ def report(session_id: str):
 @app.route("/report/<session_id>/pdf")
 def report_pdf(session_id: str):
     """Generate and serve a PDF report of the accessibility issues."""
-    if session_id not in _sessions:
+    data = _get_session(session_id)
+    if data is None:
         return "Session not found", 404
-    data = _sessions[session_id]
     pdf_bytes = generate_accessibility_report(
         filename=data["filename"],
         issues=data["issues"],
@@ -130,11 +168,12 @@ def report_pdf(session_id: str):
 @app.route("/page/<session_id>/<int:page_num>")
 def get_page(session_id: str, page_num: int):
     """Serve a rendered PNG of the requested page (0-based)."""
-    if session_id not in _sessions:
+    data = _get_session(session_id)
+    if data is None:
         return "Session not found", 404
 
-    pdf_path = _sessions[session_id]["pdf_path"]
-    page_count = _sessions[session_id]["page_count"]
+    pdf_path = data["pdf_path"]
+    page_count = data["page_count"]
     if page_num < 0 or page_num >= page_count:
         return "Page out of range", 404
 
@@ -149,12 +188,13 @@ def get_page(session_id: str, page_num: int):
 
 @app.route("/remediate/<session_id>", methods=["POST"])
 def remediate(session_id: str):
-    if session_id not in _sessions:
+    data = _get_session(session_id)
+    if data is None:
         return jsonify({"error": "Session not found"}), 404
 
     payload = request.get_json(force=True)
     action = payload.get("action", "")
-    pdf_path = _sessions[session_id]["pdf_path"]
+    pdf_path = data["pdf_path"]
 
     remediator = PDFRemediator(pdf_path)
     try:
@@ -163,19 +203,19 @@ def remediate(session_id: str):
             if not new_title:
                 return jsonify({"error": "Title cannot be empty"}), 400
             remediator.fix_document_title(new_title)
-            _sessions[session_id]["metadata"]["title"] = new_title
+            data["metadata"]["title"] = new_title
 
         elif action == "fix_language":
             new_lang = payload.get("language", "").strip()
             if not new_lang:
                 return jsonify({"error": "Language cannot be empty"}), 400
             remediator.fix_document_language(new_lang)
-            _sessions[session_id]["metadata"]["language"] = new_lang
+            data["metadata"]["language"] = new_lang
 
         elif action == "ocr_and_tag":
             ocr_lang = payload.get("ocr_language", "eng").strip() or "eng"
             result = remediator.perform_ocr_and_tag(language=ocr_lang)
-            _sessions[session_id]["ocr_result"] = result
+            data["ocr_result"] = result
 
         else:
             return jsonify({"error": f"Unknown action: {action}"}), 400
@@ -189,25 +229,27 @@ def remediate(session_id: str):
     score = analyzer.get_score()
     analyzer.close()
 
-    _sessions[session_id]["issues"] = [i.to_dict() for i in issues]
-    _sessions[session_id]["score"] = score
+    data["issues"] = [i.to_dict() for i in issues]
+    data["score"] = score
+    _set_session(session_id, data)
 
     return jsonify(
         {
             "success": True,
             "message": f"Action '{action}' applied successfully.",
             "score": score,
-            "issues": _sessions[session_id]["issues"],
+            "issues": data["issues"],
         }
     )
 
 
 @app.route("/download/<session_id>")
 def download(session_id: str):
-    if session_id not in _sessions:
+    data = _get_session(session_id)
+    if data is None:
         return "Session not found", 404
-    pdf_path = _sessions[session_id]["pdf_path"]
-    filename = _sessions[session_id]["filename"]
+    pdf_path = data["pdf_path"]
+    filename = data["filename"]
     return send_file(
         pdf_path,
         mimetype="application/pdf",

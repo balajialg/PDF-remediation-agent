@@ -11,7 +11,17 @@ try:
     from PIL import Image
     import pytesseract
 
-    _OCR_AVAILABLE = True
+    # Confirm the Tesseract binary itself is present (not just the Python package).
+    # TesseractNotFoundError is raised when the binary is missing; any other
+    # exception (e.g. EnvironmentError on some platforms) is also treated as
+    # OCR being unavailable.
+    try:
+        pytesseract.get_tesseract_version()
+        _OCR_AVAILABLE = True
+    except pytesseract.pytesseract.TesseractNotFoundError:
+        _OCR_AVAILABLE = False
+    except Exception:
+        _OCR_AVAILABLE = False
 except ImportError:
     _OCR_AVAILABLE = False
 
